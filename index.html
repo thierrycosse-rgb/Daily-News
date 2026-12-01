@@ -109,6 +109,11 @@
         <div id="grp-europe" class="mt-2 flex flex-col divide-y divide-steel"></div>
       </section>
       <p class="text-xs text-ash -mt-3 px-1">Variation par rapport à la clôture précédente (24 h pour le Bitcoin). Cours Yahoo Finance via un proxy gratuit : « Indisponible » s'affiche quand il ne répond pas.</p>
+      <section class="panel p-5">
+        <h2 class="font-display text-2xl tracking-wide flex items-center gap-2"><i data-lucide="newspaper" class="w-5 h-5 text-blood"></i>Investir</h2>
+        <p class="text-xs text-ash">Les Echos · ETF et PEA en tête quand il y en a.</p>
+        <div id="investir" class="mt-2 flex flex-col divide-y divide-steel"></div>
+      </section>
       <section class="panel panel-red p-5">
         <h2 class="font-display text-2xl tracking-wide flex items-center gap-2"><i data-lucide="quote" class="w-5 h-5 text-blood"></i>Citations et Faits du jour</h2>
         <blockquote id="quote" class="text-lg font-medium leading-snug mt-3"></blockquote>
@@ -122,7 +127,7 @@
   </div>
 
   <footer class="text-xs text-ash border-t-2 border-steel pt-4">
-    Sources : flux RSS de Franceinfo, du Monde, de TechCrunch, du Figaro, de Libération et des Echos, lus via le proxy cors.lol (rss2json en secours) · Rotor magazine (Airbus Helicopters) · traduction Google Translate ou MyMemory · météo Open-Meteo · Bitcoin CoinGecko · indices et ETF Yahoo Finance.
+    Sources : flux RSS de Franceinfo, du Monde, de TechCrunch, du Figaro, de Libération et des Echos, lus via le proxy cors.lol (rss2json en secours) · Investir (Les Echos) · Rotor magazine (Airbus Helicopters) · traduction Google Translate ou MyMemory · météo Open-Meteo · Bitcoin CoinGecko · indices et ETF Yahoo Finance.
   </footer>
 </div>
 
@@ -446,6 +451,53 @@ function mergeSummaries(arts) {
   return kept.join(' ');
 }
 
+/* ================================================================== Encart Investir (Les Echos)
+   Pas de flux dédié aux ETF ni au PEA chez Investir : on lit deux flux généraux et on place en tête les articles qui en parlent. */
+const INVESTIR_FEEDS = [
+  { cat: 'bourse', source: 'Investir', url: 'https://services.lesechos.fr/rss/investir-marches-indices.xml' },
+  { cat: 'bourse', source: 'Investir', url: 'https://services.lesechos.fr/rss/investir-placements.xml' }
+];
+const INVESTIR_MAX = 5;
+const ETF_PEA = /\b(ETF|ETFs|trackers?|PEA|PEA-PME|fonds indiciels?|gestion passive)\b/i;
+let investirLoading = false;
+async function loadInvestir() {
+  if (investirLoading) return;
+  investirLoading = true;
+  const box = $('investir');
+  if (!box.children.length) for (let i = 0; i < 4; i++) box.append(el('div', 'skeleton h-9 my-1.5 bg-steel/60 rounded'));
+  let cache = {};
+  try { cache = JSON.parse(localStorage.getItem('dn-investir') || '{}'); } catch {}
+  for (const f of INVESTIR_FEEDS) {
+    const c = cache[f.url];
+    if (c && Date.now() - c.at < CACHE_MIN * 6e4) continue;
+    try { cache[f.url] = { at: Date.now(), items: await fetchFeed(f) }; } catch {}
+  }
+  try { localStorage.setItem('dn-investir', JSON.stringify(cache)); } catch {}
+  const seen = new Set(), all = [];
+  for (const f of INVESTIR_FEEDS) for (const a of (cache[f.url] && cache[f.url].items) || []) {
+    if (seen.has(a.link)) continue;
+    seen.add(a.link); all.push({ ...a, etf: ETF_PEA.test(a.title + ' ' + a.summary) });
+  }
+  all.sort((x, y) => (y.etf - x.etf) || (y.date - x.date));
+  renderInvestir(all.slice(0, INVESTIR_MAX), all.length > 0, all.some(a => a.etf));
+  investirLoading = false;
+}
+function renderInvestir(list, ok, anyEtf) {
+  const box = $('investir'); box.replaceChildren();
+  if (!ok) { box.append(el('p', 'text-xs text-ash py-2', 'Indisponible pour le moment.')); return; }
+  if (!anyEtf) box.append(el('p', 'text-xs text-ash italic py-2', 'Aucun article ETF ou PEA récent : dernières actus marchés.'));
+  for (const a of list) {
+    const row = el('div', 'py-2.5 flex flex-col gap-1');
+    const l = el('a', 'text-sm font-semibold leading-snug text-bone hover:text-blood', a.title);
+    l.href = a.link; l.target = '_blank'; l.rel = 'noopener noreferrer';
+    const meta = el('p', 'tabular text-xs text-ash flex items-center gap-2');
+    if (a.etf) meta.append(el('span', 'text-[10px] font-bold uppercase tracking-wider bg-blood text-white rounded px-1.5 py-0.5', 'ETF / PEA'));
+    meta.append(document.createTextNode(timeLabel(a.date)));
+    row.append(l, meta);
+    box.append(row);
+  }
+}
+
 /* Rotor magazine : contenu saisi à la main, la page ne peut pas lire le PDF d'Airbus. À mettre à jour à chaque numéro. */
 const ROTOR_ISSUE = 'Rotor n° 143';
 const ROTOR_LINKS = [
@@ -637,12 +689,12 @@ function renderNews() {
 })();
 
 /* ================================================================== Démarrage */
-$('refresh').addEventListener('click', () => { loadWeather(); loadMarkets(); loadNews(true); });
+$('refresh').addEventListener('click', () => { loadWeather(); loadMarkets(); loadInvestir(); loadNews(true); });
 drawIcons();
 for (const [boxId, list] of Object.entries(MARKET_GROUPS)) list.forEach(() => $(boxId).append(el('div', 'skeleton h-10 my-1.5 bg-steel/60 rounded')));
 renderTabs();
-loadWeather(); loadMarkets(); loadNews(false);   // marchés et actualités en parallèle
-setInterval(() => loadNews(true), 15 * 6e4);
+loadWeather(); loadMarkets(); loadInvestir(); loadNews(false);   // marchés et actualités en parallèle
+setInterval(() => { loadNews(true); loadInvestir(); }, 15 * 6e4);
 setInterval(() => { loadWeather(); loadMarkets(); }, 10 * 6e4);
 </script>
 </body>
