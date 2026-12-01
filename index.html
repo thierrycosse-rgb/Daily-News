@@ -105,7 +105,7 @@
         <div id="grp-world" class="mt-2 flex flex-col divide-y divide-steel"></div>
       </section>
       <section class="panel p-5">
-        <h2 class="font-display text-2xl tracking-wide flex items-center gap-2"><i data-lucide="flag" class="w-5 h-5 text-blood"></i>ETF Europe</h2>
+        <h2 class="font-display text-2xl tracking-wide flex items-center gap-2"><i data-lucide="flag" class="w-5 h-5 text-blood"></i>ETF Euro</h2>
         <div id="grp-europe" class="mt-2 flex flex-col divide-y divide-steel"></div>
       </section>
       <p class="text-xs text-ash -mt-3 px-1">Variation par rapport à la clôture précédente (24 h pour le Bitcoin). Cours Yahoo Finance via un proxy gratuit : « Indisponible » s'affiche quand il ne répond pas.</p>
@@ -197,21 +197,16 @@ const MARKET_GROUPS = {
     { name: 'S&P 500', sub: 'New York', symbol: '^GSPC', unit: 'pts' },
     { name: 'Bitcoin', sub: 'BTC / EUR', coingecko: true, unit: '€', decimals: 0 }
   ],
-  /* Plus gros ETF actions Monde par encours (source justETF, novembre 2026) */
+  /* ETF Monde suivis (cotés à Paris) */
   'grp-world': [
-    { name: 'iShares Core MSCI World',  sub: 'IWDA · Amsterdam', symbol: 'IWDA.AS' },
-    { name: 'Vanguard FTSE All-World',  sub: 'VWCE · Xetra',     symbol: 'VWCE.DE' },
-    { name: 'iShares MSCI ACWI',        sub: 'IUSQ · Xetra',     symbol: 'IUSQ.DE' },
-    { name: 'Xtrackers MSCI World',     sub: 'XDWD · Xetra',     symbol: 'XDWD.DE' },
-    { name: 'HSBC MSCI World',          sub: 'H4ZJ · Xetra',     symbol: 'H4ZJ.DE' }
+    { name: 'Amundi MSCI World Swap EUR Acc', sub: 'CW8 · Paris',  symbol: 'CW8.PA' },
+    { name: 'iShares MSCI World Swap PEA',    sub: 'WPEA · Paris', symbol: 'WPEA.PA' },
+    { name: 'Amundi PEA Monde',               sub: 'DCAM · Paris', symbol: 'DCAM.PA' }
   ],
-  /* Plus gros ETF actions Europe par encours */
+  /* ETF Europe suivis (cotés à Paris) */
   'grp-europe': [
-    { name: 'Amundi Core Stoxx Europe 600',   sub: 'MEUD · Paris',     symbol: 'MEUD.PA' },
-    { name: 'iShares STOXX Europe 600 (DE)',  sub: 'EXSA · Xetra',     symbol: 'EXSA.DE' },
-    { name: 'iShares Core MSCI Europe',       sub: 'IMAE · Amsterdam', symbol: 'IMAE.AS' },
-    { name: 'Xtrackers STOXX Europe 600',     sub: 'XSX6 · Xetra',     symbol: 'XSX6.DE' },
-    { name: 'Vanguard FTSE Developed Europe', sub: 'VEUR · Amsterdam', symbol: 'VEUR.AS' }
+    { name: 'Amundi PEA MSCI Europe Acc',        sub: 'PCEU · Paris', symbol: 'PCEU.PA' },
+    { name: 'BNP Paribas Easy STOXX Europe 600', sub: 'ETZ · Paris',  symbol: 'ETZ.PA' }
   ]
 };
 
