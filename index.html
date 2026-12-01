@@ -110,8 +110,8 @@
       </section>
       <p class="text-xs text-ash -mt-3 px-1">Variation par rapport à la clôture précédente (24 h pour le Bitcoin). Cours Yahoo Finance via un proxy gratuit : « Indisponible » s'affiche quand il ne répond pas.</p>
       <section class="panel p-5">
-        <h2 class="font-display text-2xl tracking-wide flex items-center gap-2"><i data-lucide="newspaper" class="w-5 h-5 text-blood"></i>Actu Bourse</h2>
-        <p class="text-xs text-ash">Investir (Les Echos) · ETF et PEA en tête quand il y en a.</p>
+        <h2 class="font-display text-2xl tracking-wide flex items-center gap-2"><i data-lucide="newspaper" class="w-5 h-5 text-blood"></i>Investir</h2>
+        <p class="text-xs text-ash">Les Echos · ETF et PEA en tête quand il y en a.</p>
         <div id="investir" class="mt-2 flex flex-col divide-y divide-steel"></div>
       </section>
       <section class="panel panel-red p-5">
@@ -127,7 +127,7 @@
   </div>
 
   <footer class="text-xs text-ash border-t-2 border-steel pt-4">
-    Sources : flux RSS de Franceinfo, du Monde, de TechCrunch, du Figaro, de Libération et des Echos, lus via le proxy cors.lol (rss2json en secours) · Actu Bourse Investir (Les Echos) · Rotor magazine (Airbus Helicopters) · traduction Google Translate ou MyMemory · météo Open-Meteo · Bitcoin CoinGecko · indices et ETF Yahoo Finance.
+    Sources : flux RSS de Franceinfo, du Monde, de TechCrunch, du Figaro, de Libération et des Echos, lus via le proxy cors.lol (rss2json en secours) · Investir (Les Echos) · Rotor magazine (Airbus Helicopters) · traduction Google Translate ou MyMemory · météo Open-Meteo · Bitcoin CoinGecko · indices et ETF Yahoo Finance.
   </footer>
 </div>
 
@@ -451,7 +451,7 @@ function mergeSummaries(arts) {
   return kept.join(' ');
 }
 
-/* ================================================================== Actu Bourse (Investir, Les Echos)
+/* ================================================================== Encart Investir (Les Echos)
    Pas de flux dédié aux ETF ni au PEA chez Investir : on lit deux flux généraux et on place en tête les articles qui en parlent. */
 const INVESTIR_FEEDS = [
   { cat: 'bourse', source: 'Investir', url: 'https://services.lesechos.fr/rss/investir-marches-indices.xml' },
