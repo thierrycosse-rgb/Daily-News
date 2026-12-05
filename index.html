@@ -118,7 +118,7 @@
         <h2 class="font-display text-2xl tracking-wide flex items-center gap-2"><i data-lucide="flag" class="w-5 h-5 text-blood"></i>ETF Euro</h2>
         <div id="grp-europe" class="mt-2 flex flex-col divide-y divide-steel"></div>
       </section>
-      <p class="text-xs text-ash -mt-3 px-1">Variation par rapport à la clôture précédente (24 h pour le Bitcoin). Cours Yahoo Finance via un proxy gratuit : « Indisponible » s'affiche quand il ne répond pas.</p>
+      <p class="text-xs text-ash -mt-3 px-1">Variation par rapport à la clôture précédente (24 h pour le Bitcoin). Cours Yahoo Finance via un proxy gratuit. S'il ne répond pas, les derniers cours connus restent affichés avec leur date.</p>
       <section class="panel p-5">
         <h2 class="font-display text-2xl tracking-wide flex items-center gap-2"><i data-lucide="newspaper" class="w-5 h-5 text-blood"></i>Investir</h2>
         <p class="text-xs text-ash">Les Echos · ETF et PEA en tête quand il y en a.</p>
@@ -305,26 +305,27 @@ async function loadWeather() {
 
 /* ================================================================== Marchés et ETF */
 const CURRENCY = { EUR: '€', USD: '$', GBP: '£', GBp: 'p', CHF: 'CHF' };
-/* Yahoo Finance refuse l'appel direct depuis un navigateur : passage par un proxy public gratuit, peu fiable.
-   Pour ajouter un proxy de secours, ajouter une fonction à cette liste. */
-const YAHOO_VIA = [
-  u => getJson('https://api.cors.lol/?url=' + encodeURIComponent(u), 8000)
-];
-async function fetchYahoo(symbol) {
-  const y = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=5d`;
-  let lastErr;
-  for (const via of YAHOO_VIA) {
-    try {
-      const j = await via(y);
-      const r = j.chart.result[0];
-      const closes = r.indicators.quote[0].close.filter(v => v != null);
-      const value = r.meta.regularMarketPrice ?? closes[closes.length - 1];
-      const prev = closes.length > 1 ? closes[closes.length - 2] : r.meta.chartPreviousClose;
-      if (!(value > 0) || !(prev > 0)) throw new Error('données incomplètes');
-      return { value, change: (value / prev - 1) * 100, currency: r.meta.currency };
-    } catch (e) { lastErr = e; }
+/* Yahoo Finance refuse l'appel direct depuis un navigateur : passage par le proxy gratuit cors.lol,
+   limité en nombre d'appels. Tous les cours sont donc demandés en UNE seule requête (endpoint « spark »),
+   et les derniers cours reçus sont gardés en mémoire pour rester affichés si le proxy refuse. */
+const QUOTES_KEY = 'dn-quotes', QUOTES_MAX_AGE = 4 * 864e5;   // cours gardés 4 jours au plus (week-ends)
+async function fetchQuotes(symbols) {
+  const y = 'https://query1.finance.yahoo.com/v8/finance/spark?symbols=' + symbols.map(encodeURIComponent).join(',') + '&range=5d&interval=1d';
+  const j = await getJson('https://api.cors.lol/?url=' + encodeURIComponent(y), 10000);
+  const out = {};
+  for (const sym of symbols) {
+    const r = j[sym]; if (!r) continue;
+    const closes = (r.close || []).filter(v => v != null);
+    const value = closes[closes.length - 1];
+    const prev = closes.length > 1 ? closes[closes.length - 2] : r.chartPreviousClose;
+    if (value > 0 && prev > 0) out[sym] = { value, change: (value / prev - 1) * 100, currency: r.currency };
   }
-  throw lastErr;
+  if (!Object.keys(out).length) throw new Error('aucun cours');
+  return out;
+}
+function readQuotes() {
+  try { const c = JSON.parse(localStorage.getItem(QUOTES_KEY)); if (c && Date.now() - c.ts < QUOTES_MAX_AGE) return c; } catch {}
+  return null;
 }
 async function fetchBtc() {
   const j = await getJson('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=eur&include_24hr_change=true');
@@ -342,6 +343,7 @@ function marketRow(m, data) {
     const pill = el('p', 'tabular text-xs font-bold inline-flex items-center gap-1 rounded px-1.5 py-0.5 mt-0.5 ' + (up ? 'bg-up/15 text-up' : 'bg-down/15 text-down'));
     pill.append(icon(up ? 'trending-up' : 'trending-down', 'w-3.5 h-3.5'), document.createTextNode((up ? '+' : '') + fmtNum(data.change) + ' %'));
     right.append(el('p', 'tabular text-sm font-semibold', fmtNum(data.value, m.decimals ?? 2) + ' ' + unit), pill);
+    if (data.asOf) right.append(el('p', 'text-[10px] text-ash mt-0.5', 'cours du ' + new Date(data.asOf).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })));
   }
   row.append(left, right);
   return row;
@@ -352,25 +354,39 @@ async function loadMarkets() {
   marketsLoading = true;
   try { await runMarkets(); } finally { marketsLoading = false; }
 }
+let quotesRetry = null, quotesTries = 0;
 async function runMarkets() {
-  const jobs = [];
+  const items = [];
   for (const [boxId, list] of Object.entries(MARKET_GROUPS)) {
     const box = $(boxId);
     if (!box.children.length) list.forEach(() => box.append(el('div', 'skeleton h-10 my-1.5 bg-steel/60 rounded')));
-    list.forEach((m, i) => jobs.push({ box, i, m }));
+    list.forEach((m, i) => items.push({ box, i, m }));
   }
-  // Un appel à la fois. Si Yahoo échoue trois fois de suite sans aucun succès, on arrête d'insister.
-  let yahooOk = 0, yahooKo = 0;
-  for (const job of jobs) {
-    let data = null;
-    if (job.m.coingecko) { try { data = await fetchBtc(); } catch {} }
-    else if (yahooOk || yahooKo < 3) {
-      try { data = await fetchYahoo(job.m.symbol); yahooOk++; } catch { yahooKo++; }
-      await sleep(1200);
-    }
-    job.box.children[job.i].replaceWith(marketRow(job.m, data));
-    drawIcons();
+  const show = (it, data) => { it.box.children[it.i].replaceWith(marketRow(it.m, data)); };
+  // Bitcoin : CoinGecko, indépendant du proxy.
+  const btc = fetchBtc().catch(() => null);
+  // Cours Yahoo : une seule requête pour tous les symboles.
+  const symbols = items.filter(it => it.m.symbol).map(it => it.m.symbol);
+  let quotes = null, stale = false;
+  try {
+    quotes = await fetchQuotes(symbols);
+    // Un symbole absent de la réponse garde sa dernière valeur connue, datée.
+    const c = readQuotes();
+    if (c) for (const [k, q] of Object.entries(c.quotes)) if (!quotes[k]) quotes[k] = { ...q, asOf: q.asOf || c.ts };
+    try { localStorage.setItem(QUOTES_KEY, JSON.stringify({ ts: Date.now(), quotes })); } catch {}
+    clearTimeout(quotesRetry); quotesRetry = null; quotesTries = 0;
+  } catch {
+    const c = readQuotes();
+    if (c) { quotes = c.quotes; stale = c.ts; }
+    // Proxy saturé : jusqu'à 3 nouveaux essais espacés (1, 2 puis 4 min), ensuite l'actualisation des 10 min prend le relais.
+    if (!quotesRetry && quotesTries < 3) quotesRetry = setTimeout(() => { quotesRetry = null; loadMarkets(); }, 6e4 * 2 ** quotesTries++);
   }
+  const btcData = await btc;
+  for (const it of items) {
+    if (it.m.coingecko) show(it, btcData);
+    else { const q = quotes && quotes[it.m.symbol]; show(it, q ? (stale && !q.asOf ? { ...q, asOf: stale } : q) : null); }
+  }
+  drawIcons();
 }
 
 /* ================================================================== Actualités : collecte, regroupement par sujet, synthèse */
