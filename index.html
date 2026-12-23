@@ -297,18 +297,33 @@ async function loadWeather() {
 
 /* ================================================================== Marchés et ETF */
 const CURRENCY = { EUR: '€', USD: '$', GBP: '£', GBp: 'p', CHF: 'CHF' };
-/* Les cours Yahoo sont récupérés toutes les 20 minutes en semaine par une tâche GitHub Actions
-   (.github/workflows/quotes.yml) qui publie quotes.json sur la branche « data » : aucun proxy tiers.
-   Les derniers cours reçus sont aussi gardés dans le navigateur pour rester affichés si le fichier est injoignable. */
+/* Yahoo Finance refuse l'appel direct depuis un navigateur : passage par le lecteur gratuit r.jina.ai
+   (sans clé, 20 requêtes par minute). Tous les cours sont demandés en UNE requête (endpoint « spark »).
+   Les derniers cours reçus sont gardés dans le navigateur pour rester affichés si le service ne répond pas. */
 const QUOTES_KEY = 'dn-quotes', QUOTES_MAX_AGE = 4 * 864e5;   // cours gardés 4 jours au plus (week-ends)
-const QUOTES_URL = 'https://raw.githubusercontent.com/thierrycosse-rgb/Daily-News/data/quotes.json';
-const QUOTES_OLD = 3 * 36e5;                                   // au-delà de 3 h, la date du cours est affichée
+const viaJina = u => 'https://r.jina.ai/' + u;
+async function getYahooJson(url, ms) {
+  const t = await getText(viaJina(url), ms);                  // Jina ajoute un en-tête texte avant le JSON
+  return JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1));
+}
 async function fetchQuotes(symbols) {
-  const j = await getJson(QUOTES_URL + '?t=' + Math.floor(Date.now() / 3e5), 10000);   // l'adresse change toutes les 5 min : pas de cache périmé
+  const j = await getYahooJson('https://query1.finance.yahoo.com/v8/finance/spark?symbols=' + symbols.map(encodeURIComponent).join(',') + '&range=5d&interval=1d', 15000);
   const out = {};
   for (const sym of symbols) {
-    const q = j.quotes && j.quotes[sym];
-    if (q && q.value > 0) out[sym] = Date.now() - j.ts > QUOTES_OLD ? { ...q, asOf: j.ts } : q;
+    const r = j[sym]; if (!r) continue;
+    const closes = (r.close || []).filter(v => v != null);
+    const value = closes[closes.length - 1];
+    const prev = closes.length > 1 ? closes[closes.length - 2] : r.chartPreviousClose;
+    if (value > 0 && prev > 0) out[sym] = { value, change: (value / prev - 1) * 100 };
+  }
+  // Symbole absent de la réponse groupée : on le redemande seul (endpoint « chart »), 3 au plus.
+  for (const sym of symbols.filter(x => !out[x]).slice(0, 3)) {
+    try {
+      const c = await getYahooJson('https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(sym) + '?interval=1d&range=5d', 12000);
+      const r = c.chart.result[0], cl = r.indicators.quote[0].close.filter(v => v != null);
+      const value = r.meta.regularMarketPrice ?? cl[cl.length - 1], prev = cl.length > 1 ? cl[cl.length - 2] : r.meta.chartPreviousClose;
+      if (value > 0 && prev > 0) out[sym] = { value, change: (value / prev - 1) * 100 };
+    } catch {}
   }
   if (!Object.keys(out).length) throw new Error('aucun cours');
   return out;
