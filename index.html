@@ -114,7 +114,7 @@
         <h2 class="font-display text-2xl tracking-wide flex items-center gap-2"><i data-lucide="globe" class="w-5 h-5 text-blood"></i>ETF World &amp; Euro</h2>
         <div id="grp-etf" class="mt-2 flex flex-col divide-y divide-steel"></div>
       </section>
-      <p class="text-xs text-ash -mt-3 px-1">Variation par rapport à la clôture précédente (24 h pour le Bitcoin). Cours Yahoo Finance via un proxy gratuit. S'il ne répond pas, les derniers cours connus restent affichés avec leur date.</p>
+      <p class="text-xs text-ash -mt-3 px-1">Variation par rapport à la clôture précédente (24 h pour le Bitcoin). Cours Yahoo Finance, mis à jour toutes les 20 minutes en semaine. Un cours ancien s'affiche avec sa date.</p>
       <section class="panel p-5">
         <h2 class="font-display text-2xl tracking-wide flex items-center gap-2"><i data-lucide="newspaper" class="w-5 h-5 text-blood"></i>Investir</h2>
         <p class="text-xs text-ash">Les Echos · ETF et PEA en tête quand il y en a.</p>
@@ -297,29 +297,18 @@ async function loadWeather() {
 
 /* ================================================================== Marchés et ETF */
 const CURRENCY = { EUR: '€', USD: '$', GBP: '£', GBp: 'p', CHF: 'CHF' };
-/* Yahoo Finance refuse l'appel direct depuis un navigateur : passage par le proxy gratuit cors.lol,
-   limité en nombre d'appels. Tous les cours sont donc demandés en UNE seule requête (endpoint « spark »),
-   et les derniers cours reçus sont gardés en mémoire pour rester affichés si le proxy refuse. */
+/* Les cours Yahoo sont récupérés toutes les 20 minutes en semaine par une tâche GitHub Actions
+   (.github/workflows/quotes.yml) qui publie quotes.json sur la branche « data » : aucun proxy tiers.
+   Les derniers cours reçus sont aussi gardés dans le navigateur pour rester affichés si le fichier est injoignable. */
 const QUOTES_KEY = 'dn-quotes', QUOTES_MAX_AGE = 4 * 864e5;   // cours gardés 4 jours au plus (week-ends)
+const QUOTES_URL = 'https://raw.githubusercontent.com/thierrycosse-rgb/Daily-News/data/quotes.json';
+const QUOTES_OLD = 3 * 36e5;                                   // au-delà de 3 h, la date du cours est affichée
 async function fetchQuotes(symbols) {
-  const y = 'https://query1.finance.yahoo.com/v8/finance/spark?symbols=' + symbols.map(encodeURIComponent).join(',') + '&range=5d&interval=1d';
-  const j = await getJson('https://api.cors.lol/?url=' + encodeURIComponent(y), 10000);
+  const j = await getJson(QUOTES_URL + '?t=' + Math.floor(Date.now() / 3e5), 10000);   // l'adresse change toutes les 5 min : pas de cache périmé
   const out = {};
   for (const sym of symbols) {
-    const r = j[sym]; if (!r) continue;
-    const closes = (r.close || []).filter(v => v != null);
-    const value = closes[closes.length - 1];
-    const prev = closes.length > 1 ? closes[closes.length - 2] : r.chartPreviousClose;
-    if (value > 0 && prev > 0) out[sym] = { value, change: (value / prev - 1) * 100, currency: r.currency };
-  }
-  // Symbole absent de la réponse groupée : on le redemande seul (endpoint « chart »), 3 au plus.
-  for (const sym of symbols.filter(x => !out[x]).slice(0, 3)) {
-    try {
-      const c = await getJson('https://api.cors.lol/?url=' + encodeURIComponent('https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(sym) + '?interval=1d&range=5d'), 8000);
-      const r = c.chart.result[0], cl = r.indicators.quote[0].close.filter(v => v != null);
-      const value = r.meta.regularMarketPrice ?? cl[cl.length - 1], prev = cl.length > 1 ? cl[cl.length - 2] : r.meta.chartPreviousClose;
-      if (value > 0 && prev > 0) out[sym] = { value, change: (value / prev - 1) * 100, currency: r.meta.currency };
-    } catch {}
+    const q = j.quotes && j.quotes[sym];
+    if (q && q.value > 0) out[sym] = Date.now() - j.ts > QUOTES_OLD ? { ...q, asOf: j.ts } : q;
   }
   if (!Object.keys(out).length) throw new Error('aucun cours');
   return out;
