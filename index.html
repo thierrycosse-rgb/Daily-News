@@ -133,7 +133,7 @@
   </div>
 
   <footer class="text-xs text-ash border-t-2 border-steel pt-4">
-    Sources : flux RSS de Franceinfo, du Monde, de TechCrunch, du Figaro, de Libération et des Echos, lus via le proxy cors.lol (rss2json en secours) · Investir (Les Echos) · Rotor magazine (Airbus Helicopters) · traduction Google Translate ou MyMemory · météo Open-Meteo · Bitcoin CoinGecko · indices et ETF Yahoo Finance.
+    Sources : flux RSS de Franceinfo, du Monde, de TechCrunch, du Figaro, de Libération et des Echos, lus via le service gratuit r.jina.ai (rss2json en secours) · Investir (Les Echos) · Rotor magazine (Airbus Helicopters) · traduction Google Translate ou MyMemory · météo Open-Meteo · Bitcoin CoinGecko · indices et ETF Yahoo Finance.
   </footer>
 </div>
 
@@ -142,7 +142,7 @@
 const CITY = { lat: 48.824, lon: 2.270 };               // Issy-les-Moulineaux
 const RSS2JSON = 'https://api.rss2json.com/v1/api.json?rss_url=';
 const RSS2JSON_KEY = '';     // clé gratuite rss2json (rss2json.com) : à coller ici pour lever la limitation des appels sans clé
-const CACHE_MIN = 10;        // cache local des flux, en minutes
+const CACHE_MIN = 30;        // cache local des flux, en minutes (mise à jour toutes les 30 min, pour respecter la limite de r.jina.ai)
 const MAX_PER_TAB = 5;
 const FRESH_HOURS = 36;      // on ne retient que les articles récents
 
@@ -302,8 +302,15 @@ const CURRENCY = { EUR: '€', USD: '$', GBP: '£', GBp: 'p', CHF: 'CHF' };
    Les derniers cours reçus sont gardés dans le navigateur pour rester affichés si le service ne répond pas. */
 const QUOTES_KEY = 'dn-quotes', QUOTES_MAX_AGE = 4 * 864e5;   // cours gardés 4 jours au plus (week-ends)
 const viaJina = u => 'https://r.jina.ai/' + u;
+const JINA_GAP = 3500;                                        // 20 requêtes par minute au plus : une toutes les 3,5 s
+let jinaNext = 0;
+async function jinaText(url, ms) {
+  const t = Math.max(Date.now(), jinaNext); jinaNext = t + JINA_GAP;
+  if (t > Date.now()) await new Promise(r => setTimeout(r, t - Date.now()));
+  return getText(viaJina(url), ms);
+}
 async function getYahooJson(url, ms) {
-  const t = await getText(viaJina(url), ms);                  // Jina ajoute un en-tête texte avant le JSON
+  const t = await jinaText(url, ms);                          // Jina ajoute un en-tête texte avant le JSON
   return JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1));
 }
 async function fetchQuotes(symbols) {
@@ -407,6 +414,7 @@ async function getText(url, ms = 12000) {
   finally { clearTimeout(t); }
 }
 async function viaRss2json(f) {
+  await new Promise(r => setTimeout(r, 1200));                 // pause : rss2json refuse les rafales (429)
   const j = await getJson(RSS2JSON + encodeURIComponent(f.url) + (RSS2JSON_KEY ? '&api_key=' + encodeURIComponent(RSS2JSON_KEY) : ''), 8000);
   if (j.status !== 'ok' || !Array.isArray(j.items)) throw new Error('flux invalide');
   return j.items.map(it => {
@@ -415,22 +423,28 @@ async function viaRss2json(f) {
              link: safeUrl(it.link), date: isNaN(date) ? Date.now() : date };
   }).filter(a => a.title && a.link);
 }
-/* Lecture directe du flux RSS (XML) : c'est la version la plus fraîche. */
-function parseRss(xml, f) {
-  const doc = new DOMParser().parseFromString(String(xml), 'text/xml');
-  const get = (it, tag) => { const n = it.getElementsByTagName(tag)[0]; return n ? n.textContent : ''; };
-  const out = [...doc.getElementsByTagName('item')].slice(0, 15).map(it => {
-    const date = Date.parse(get(it, 'pubDate'));
-    return { cat: f.cat, source: f.source, lang: f.lang || 'fr', title: stripHtml(get(it, 'title')), summary: stripHtml(get(it, 'description')),
-             link: safeUrl(get(it, 'link').trim()), date: isNaN(date) ? Date.now() : date };
-  }).filter(a => a.title && a.link);
+/* Flux lu par r.jina.ai (articles du jour, le flux d'origine n'est pas mis en cache) : Jina renvoie le flux en texte,
+   un bloc par article : « ### [titre](lien) », résumé, lien, date. Si le site bloque Jina (403, ex. Franceinfo, Les Echos),
+   on passe directement à rss2json pour le reste de la session. */
+function parseJinaFeed(text, f) {
+  const out = String(text).split(/\n(?=### \[)/).slice(1, 16).map(block => {
+    const m = block.match(/^### \[(.*)\]\((\S+?)\)[ \t]*\n/); if (!m) return null;
+    const lines = block.slice(m[0].length).split('\n'), end = lines.findIndex(l => l.startsWith('[http'));
+    const summary = (end < 0 ? lines : lines.slice(0, end)).join(' ').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1');
+    const date = Date.parse((end < 0 ? '' : lines.slice(end + 1).join(' ')).trim());
+    return { cat: f.cat, source: f.source, lang: f.lang || 'fr', title: stripHtml(m[1]), summary: stripHtml(summary),
+             link: safeUrl(m[2]), date: isNaN(date) ? Date.now() : date };
+  }).filter(a => a && a.title && a.link);
   if (!out.length) throw new Error('flux vide');
   return out;
 }
-/* Lecture directe du flux via le proxy cors.lol d'abord : rss2json garde les flux en cache et sert des articles en retard.
-   rss2json ne sert plus que de secours quand le proxy ne répond pas. */
+const noJina = new Set();
 async function fetchFeed(f) {
-  try { return parseRss(await getText('https://api.cors.lol/?url=' + encodeURIComponent(f.url), 10000), f); } catch {}
+  const host = new URL(f.url).host;
+  if (!noJina.has(host)) {
+    try { return parseJinaFeed(await jinaText(f.url, 15000), f); }
+    catch (e) { if (/HTTP (403|404)/.test(e.message)) noJina.add(host); }
+  }
   return await viaRss2json(f);
 }
 
@@ -587,7 +601,6 @@ try { const t = localStorage.getItem('dn-tab'); if (CATEGORIES[t]) activeTab = t
    Chaque flux est gardé en cache local ; en cas d'échec, on réutilise sa dernière version connue. */
 let feedCache = {}, loading = false;
 try { feedCache = JSON.parse(localStorage.getItem('dn-feeds-v2') || '{}'); } catch {}
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 function rebuild() {
   const all = FEEDS.flatMap(f => (feedCache[f.url] && feedCache[f.url].items) || []);
   const fresh = {};
@@ -602,11 +615,10 @@ async function loadNews(force) {
   rebuild(); renderNews();
   // Les flux de l'onglet affiché passent en premier.
   const queue = FEEDS.filter(f => f.cat === activeTab).concat(FEEDS.filter(f => f.cat !== activeTab));
-  let failed = 0, fetched = 0;
+  let failed = 0;
   for (const f of queue) {
     const c = feedCache[f.url];
     if (!force && c && Date.now() - c.at < CACHE_MIN * 6e4) continue;
-    if (fetched++) await sleep(1200);
     let items = null;
     try { items = await fetchFeed(f); } catch {}
     if (items) feedCache[f.url] = { at: Date.now(), items }; else failed++;
@@ -725,7 +737,7 @@ drawIcons();
 for (const [boxId, list] of Object.entries(MARKET_GROUPS)) list.forEach(() => $(boxId).append(el('div', 'skeleton h-10 my-1.5 bg-steel/60 rounded')));
 renderTabs();
 loadWeather(); loadMarkets(); loadInvestir(); loadNews(false);   // marchés et actualités en parallèle
-setInterval(() => { loadNews(true); loadInvestir(); }, 15 * 6e4);
+setInterval(() => { loadNews(true); loadInvestir(); }, 30 * 6e4);
 setInterval(() => { loadWeather(); loadMarkets(); }, 10 * 6e4);
 </script>
 </body>
