@@ -111,12 +111,8 @@
         <div id="grp-indices" class="mt-2 flex flex-col divide-y divide-steel"></div>
       </section>
       <section class="panel p-5">
-        <h2 class="font-display text-2xl tracking-wide flex items-center gap-2"><i data-lucide="globe" class="w-5 h-5 text-blood"></i>ETF World</h2>
-        <div id="grp-world" class="mt-2 flex flex-col divide-y divide-steel"></div>
-      </section>
-      <section class="panel p-5">
-        <h2 class="font-display text-2xl tracking-wide flex items-center gap-2"><i data-lucide="flag" class="w-5 h-5 text-blood"></i>ETF Euro</h2>
-        <div id="grp-europe" class="mt-2 flex flex-col divide-y divide-steel"></div>
+        <h2 class="font-display text-2xl tracking-wide flex items-center gap-2"><i data-lucide="globe" class="w-5 h-5 text-blood"></i>ETF World &amp; Euro</h2>
+        <div id="grp-etf" class="mt-2 flex flex-col divide-y divide-steel"></div>
       </section>
       <p class="text-xs text-ash -mt-3 px-1">Variation par rapport à la clôture précédente (24 h pour le Bitcoin). Cours Yahoo Finance via un proxy gratuit. S'il ne répond pas, les derniers cours connus restent affichés avec leur date.</p>
       <section class="panel p-5">
@@ -209,19 +205,15 @@ const DEMO = {
 const MARKET_GROUPS = {
   'grp-indices': [
     { name: 'CAC 40',  sub: 'Paris',    symbol: '^FCHI', unit: 'pts' },
-    { name: 'S&P 500', sub: 'New York', symbol: '^GSPC', unit: 'pts' },
     { name: 'Bitcoin', sub: 'BTC / EUR', coingecko: true, unit: '€', decimals: 0 }
   ],
-  /* ETF Monde suivis (cotés à Paris) */
-  'grp-world': [
-    { name: 'Amundi MSCI World Swap EUR Acc', sub: 'CW8 · Paris',  symbol: 'CW8.PA' },
-    { name: 'iShares MSCI World Swap PEA',    sub: 'WPEA · Paris', symbol: 'WPEA.PA' },
-    { name: 'Amundi PEA Monde',               sub: 'DCAM · Paris', symbol: 'DCAM.PA' }
-  ],
-  /* ETF Europe suivis (cotés à Paris) */
-  'grp-europe': [
-    { name: 'Amundi PEA MSCI Europe Acc',        sub: 'PCEU · Paris', symbol: 'PCEU.PA' },
-    { name: 'BNP Paribas Easy STOXX Europe 600', sub: 'ETZ · Paris',  symbol: 'ETZ.PA' }
+  /* ETF suivis (cotés à Paris) */
+  'grp-etf': [
+    { name: 'Amundi MSCI World Swap EUR Acc', sub: 'MSCI World · CW8',        symbol: 'CW8.PA', unit: '€' },
+    { name: 'Amundi PEA MSCI Europe Acc',     sub: 'MSCI Europe · PCEU',      symbol: 'PCEU.PA', unit: '€' },
+    { name: 'Amundi PEA S&P 500 Screened',    sub: 'S&P 500 · PE500',         symbol: 'PE500.PA', unit: '€' },
+    { name: 'Amundi PEA Monde',               sub: 'MSCI World PEA · DCAM',   symbol: 'DCAM.PA', unit: '€' },
+    { name: 'Amundi PEA Global',              sub: 'MSCI ACWI PEA · GPEA',    symbol: 'GPEA.PA', unit: '€' }
   ]
 };
 
@@ -319,6 +311,15 @@ async function fetchQuotes(symbols) {
     const value = closes[closes.length - 1];
     const prev = closes.length > 1 ? closes[closes.length - 2] : r.chartPreviousClose;
     if (value > 0 && prev > 0) out[sym] = { value, change: (value / prev - 1) * 100, currency: r.currency };
+  }
+  // Symbole absent de la réponse groupée : on le redemande seul (endpoint « chart »), 3 au plus.
+  for (const sym of symbols.filter(x => !out[x]).slice(0, 3)) {
+    try {
+      const c = await getJson('https://api.cors.lol/?url=' + encodeURIComponent('https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(sym) + '?interval=1d&range=5d'), 8000);
+      const r = c.chart.result[0], cl = r.indicators.quote[0].close.filter(v => v != null);
+      const value = r.meta.regularMarketPrice ?? cl[cl.length - 1], prev = cl.length > 1 ? cl[cl.length - 2] : r.meta.chartPreviousClose;
+      if (value > 0 && prev > 0) out[sym] = { value, change: (value / prev - 1) * 100, currency: r.meta.currency };
+    } catch {}
   }
   if (!Object.keys(out).length) throw new Error('aucun cours');
   return out;
